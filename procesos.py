@@ -1,7 +1,8 @@
-"""Conversiones pesadas de TallerPDF, ejecutadas en un proceso aparte.
+"""Trabajo pesado de TallerPDF, ejecutado en un proceso aparte.
 
-Uso: python procesos.py word|excel ENTRADA.pdf SALIDA
-Se ejecutan fuera del servidor para que un fallo o un pico de memoria no lo tumbe.
+Uso: python procesos.py word|excel|revisar|reparar ENTRADA.pdf SALIDA
+Se ejecuta fuera del servidor, vigilado, para que un archivo malicioso o un pico de
+memoria no lo tumbe: si algo sale mal, solo muere este proceso.
 """
 from __future__ import annotations
 
@@ -12,6 +13,37 @@ import sys
 import warnings
 
 warnings.filterwarnings('ignore')
+
+
+def revisar(origen: str, _destino: str):
+    """Cuenta las páginas y mira si hay texto, sin cargar el PDF entero."""
+    import pikepdf
+    try:
+        pdf = pikepdf.open(origen)
+    except pikepdf.PasswordError:
+        print(json.dumps({'cifrado': True}), flush=True)
+        return
+    with pdf:
+        paginas = len(pdf.pages)
+        texto = False
+        for i in range(min(5, paginas)):
+            pagina = pdf.pages[i]
+            fuentes = pagina.resources.get('/Font') if '/Resources' in pagina.obj else None
+            if fuentes and len(fuentes.keys()) > 0:
+                texto = True
+                break
+        print(json.dumps({'paginas': paginas, 'texto': texto or paginas == 0}), flush=True)
+
+
+def reparar(origen: str, destino: str):
+    import pikepdf
+    with pikepdf.open(origen, attempt_recovery=True) as doc:
+        paginas = len(doc.pages)
+        if paginas == 0:
+            raise SystemExit(3)
+        doc.remove_unreferenced_resources()
+        doc.save(destino, fix_metadata_version=True)
+    print(json.dumps({'paginas': paginas}), flush=True)
 
 
 def word(origen: str, destino: str):
@@ -30,11 +62,14 @@ EN_DECIMAL = re.compile(r'^(-?)\$?(\d+)\.(\d{1,2}|\d{4,})$')
 ENTERO = re.compile(r'^-?\d{1,8}$')
 
 
+ILEGALES = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f]')
+
+
 def convertir(valor):
     """Convierte a número solo los formatos sin ambigüedad; lo demás queda como texto."""
     if valor is None:
         return None
-    texto = re.sub(r'\s+', ' ', str(valor)).strip()
+    texto = re.sub(r'\s+', ' ', ILEGALES.sub('', str(valor))).strip()
     if not texto:
         return None
     t = texto.replace(' ', '')
@@ -143,13 +178,20 @@ def excel(origen: str, destino: str):
         hoja.append(['Página', 'Texto'])
         hoja['A1'].font = hoja['B1'].font = Font(bold=True)
         for i, linea in lineas:
-            hoja.append([i, linea])
+            hoja.append([i, ILEGALES.sub('', linea)])
         hoja.column_dimensions['A'].width = 9
         hoja.column_dimensions['B'].width = 110
+    # Inyección de fórmulas: un PDF malicioso podría traer texto como «=HYPERLINK(...)» o
+    # «=WEBSERVICE(...)». Todo lo que viene del PDF se guarda como texto, nunca como fórmula.
+    for hoja in libro.worksheets:
+        for fila in hoja.iter_rows():
+            for celda in fila:
+                if celda.data_type == 'f':
+                    celda.data_type = 's'
     libro.save(destino)
     print(json.dumps({'tablas': tablas_total}), flush=True)
 
 
 if __name__ == '__main__':
     accion, entrada, salida = sys.argv[1:4]
-    {'word': word, 'excel': excel}[accion](entrada, salida)
+    {'word': word, 'excel': excel, 'revisar': revisar, 'reparar': reparar}[accion](entrada, salida)

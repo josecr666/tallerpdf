@@ -36,7 +36,40 @@ en cada dispositivo (también se puede escribir en «Servidor» al pie de la pá
 | `TALLERPDF_MAX_MB` | Tamaño máximo de subida | `50` |
 | `TALLERPDF_VIDA_MIN` | Minutos que se guardan los resultados | `30` |
 | `TALLERPDF_SIMULTANEOS` | Trabajos a la vez (súbelo solo con más memoria) | `1` |
-| `TALLERPDF_ORIGENES` | Sitios que pueden usar el servidor desde otro dominio | `*` |
+| `TALLERPDF_ORIGENES` | Sitios que pueden usar el servidor desde otro dominio (CORS) | GitHub Pages y Render de TallerPDF |
+| `TALLERPDF_POR_HORA` / `TALLERPDF_POR_DIA` | Conversiones por persona (IP) | `30` / `150` |
+| `TALLERPDF_ACTIVOS_POR_PERSONA` | Conversiones en curso a la vez por persona | `2` |
+| `TALLERPDF_COLA_MAX` | Conversiones pendientes en total | `6` |
+| `TALLERPDF_PETICIONES_MIN` | Peticiones a la API por persona y minuto | `240` |
+| `TALLERPDF_MEMORIA_MB` | Memoria máxima de cada programa externo | `360` |
+
+## Seguridad
+
+El servidor es público, así que trata todo lo que recibe como hostil:
+
+- **Límites contra el abuso.** Cada persona (su IP real, la que pone Cloudflare en
+  `True-Client-IP`) tiene un tope de peticiones por minuto y de conversiones por hora, por día y
+  en curso; además hay una cola total máxima. Quien se pasa recibe un aviso claro (429 o 503).
+- **Programas vigilados.** LibreOffice, pdf2docx, OCRmyPDF, Ghostscript y Chromium corren en su
+  propio grupo de procesos: se detienen si se pasan de tiempo o de memoria y no pueden escribir
+  archivos gigantes. Así un archivo malicioso no tumba el servidor.
+- **Archivos validados por dentro.** Se comprueba que cada archivo sea de verdad lo que dice su
+  extensión (un .xls que en realidad es una página web se rechaza), se rechazan las «bombas zip»
+  y se limita el número de páginas de los PDF.
+- **LibreOffice aislado.** Sin red, sin macros y sin actualizar vínculos ni campos al abrir.
+- **Chromium sin acceso a la red interna (SSRF).** Todo su tráfico pasa por un proxy propio que
+  solo deja salir a direcciones públicas en los puertos 80 y 443, también en redirecciones y en
+  los recursos de la página; JavaScript corre sin compilador JIT.
+- **PDF a Excel sin fórmulas.** El texto del PDF que empieza por `=` se guarda como texto, para
+  que un PDF malicioso no pueda colar fórmulas en tu hoja.
+- **Cabeceras de seguridad y CORS cerrado.** CSP, HSTS, `nosniff`, sin incrustar en otros sitios;
+  solo las páginas de TallerPDF pueden usar la API desde el navegador. Las librerías del CDN se
+  cargan con huella SHA-384 (SRI).
+- **Contenedor.** El código pertenece a root y el servicio corre con un usuario sin permisos para
+  modificarlo; `tini` recoge los procesos huérfanos y la imagen instala los parches al compilarse.
+
+Recomendado: activa la verificación en dos pasos en GitHub y en Render, y una vez al mes usa
+**Manual Deploy → Clear build cache & deploy** en Render para recompilar con los últimos parches.
 
 ## Probarlo en tu computador
 
@@ -51,5 +84,5 @@ y abre <http://localhost:10000>.
 
 ## Actualizarlo
 
-Sube a GitHub los archivos nuevos (por ejemplo, un `index.html` actualizado). Render vuelve a
-desplegar solo en unos minutos.
+Sube a GitHub los archivos nuevos (por ejemplo, un `index.html` actualizado) y en Render pulsa
+**Manual Deploy → Deploy latest commit**. GitHub Pages se actualiza solo.

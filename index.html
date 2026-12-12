@@ -2,6 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' data: blob: https://cdn.jsdelivr.net https://tallerpdf.onrender.com; worker-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TallerPDF</title>
 <meta name="claude:search" content="TallerPDF es una app web con 25 herramientas PDF: unir, dividir, comprimir, organizar, OCR, reparar, numerar, marca de agua, editar, firmar, proteger y desbloquear, y convertir entre PDF y Word, Excel, PowerPoint, JPG, HTML y PDF/A. Se elige una herramienta en una cuadrícula de tarjetas de colores, se sueltan los archivos y se descarga el resultado. Funciona como iLovePDF o Smallpdf; casi todo se procesa en el navegador y las conversiones de Office usan un servidor propio.">
@@ -451,10 +452,10 @@ draw();
 return{TOOLS:TOOLS,CATS:CATS,color:color,svg:svg,icon:icon,I:I};
 })();
 </script>
-<script src="https://cdn.jsdelivr.net/npm/@cantoo/pdf-lib@2.11.1/dist/pdf-lib.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@cantoo/pdf-lib@2.11.1/dist/pdf-lib.min.js" integrity="sha384-BcRbGROz3cx4LSKcOw2L5YxAxiJPWIEmXRMrYbXu87aSiU5uMQ4qB9v8FEjrBhhq" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js" integrity="sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js" integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js" integrity="sha384-HZZ/fukV+9G8gwTNjN7zQDG0Sp7MsZy5DDN6VfY3Be7V9dvQpEpR2jF2HlyFUUjU" crossorigin="anonymous"></script>
 <script>
 (function () {
 "use strict";
@@ -678,9 +679,10 @@ async function runServer(herr, files, opts, P) {
     if (x && x.status === 401) { const k = await askKey(mal); mal = true; if (k == null) throw new Cancel(); continue; }
     if (x && x.status === 200 && isJson(x)) break;
     if (x && x.status >= 400 && x.status < 500) throw new UserError(detalle(x));
-    if (i >= 25) throw new UserError('El servidor no responde. Inténtalo de nuevo en unos minutos.');
-    P('Despertando el servidor gratuito (puede tardar un minuto)…', 0.02);
-    await sleep(5000);
+    const ocupado = !!(x && x.status === 503 && isJson(x));
+    if (i >= (ocupado ? 40 : 25)) throw new UserError(ocupado ? detalle(x) : 'El servidor no responde. Inténtalo de nuevo en unos minutos.');
+    P(ocupado ? 'El servidor está ocupado con otras conversiones; esperando turno…' : 'Despertando el servidor gratuito (puede tardar un minuto)…', 0.02);
+    await sleep(ocupado ? 8000 : 5000);
   }
   const id = JSON.parse(x.responseText).id;
   let st = null;
@@ -701,9 +703,16 @@ async function runServer(herr, files, opts, P) {
   return { blob: d.response, name: st.nombre || 'resultado', info: st.info || '' };
 }
 const scripts = {};
+// Huella SHA-384 de cada librería que se carga bajo demanda: si el CDN sirviera otra cosa, el navegador la rechaza.
+const SRI = {
+  'tesseract.js@7.0.0/dist/tesseract.min.js': 'sha384-2BQ3U3OdKOb0Uczxqr41I9UvZkzr4V9Hv8uSzMMZAlmhsFClvdZX5wi5fDCzG+tM',
+  'pptxgenjs@4.0.1/dist/pptxgen.bundle.js': 'sha384-qb0Xhi7LLYpvW1HCK6oMrmDLSY9sy7vwm6ZlV6KjtrlL9yg30+YN4neTwnmX+Kp8',
+};
 function loadScript(src) {
   if (!scripts[src]) scripts[src] = new Promise((res, rej) => {
-    const el = document.createElement('script'); el.src = src; el.async = true;
+    const el = document.createElement('script'), sri = SRI[src.split('/npm/')[1]];
+    if (sri) { el.integrity = sri; el.crossOrigin = 'anonymous'; }
+    el.src = src; el.async = true;
     el.onload = () => res(); el.onerror = () => { delete scripts[src]; rej(new Error('script')); };
     document.head.append(el);
   });

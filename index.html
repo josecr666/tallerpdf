@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TallerPDF</title>
 <meta name="claude:search" content="TallerPDF es una app web con 25 herramientas PDF: unir, dividir, comprimir, organizar, OCR, reparar, numerar, marca de agua, editar, firmar, proteger y desbloquear, y convertir entre PDF y Word, Excel, PowerPoint, JPG, HTML y PDF/A. Se elige una herramienta en una cuadrícula de tarjetas de colores, se sueltan los archivos y se descarga el resultado. Funciona como iLovePDF o Smallpdf; casi todo se procesa en el navegador y las conversiones de Office usan un servidor propio.">
+<meta name="description" content="Herramientas PDF gratis: une, divide, comprime, convierte, edita, firma, protege y aplica OCR a tus PDF desde el navegador, sin instalar nada.">
+<meta property="og:title" content="TallerPDF · Herramientas PDF gratis">
+<meta property="og:description" content="Une, divide, comprime, convierte, edita y firma tus PDF desde el navegador, sin instalar nada.">
+<meta property="og:type" content="website">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&family=Dancing+Script:wght@600&family=Great+Vibes&family=Caveat:wght@600&display=swap">
@@ -97,7 +101,7 @@ body[data-srv=no] .pill{text-decoration:line-through}
     <div class="wrap">
       <div>
         <h1>Herramientas para trabajar con PDF</h1>
-        <p>Une, divide, comprime, convierte, edita, firma y protege tus PDF. Casi todo se procesa en este dispositivo; las herramientas marcadas con «Servidor» usan tu propio servidor de TallerPDF.</p>
+        <p>Une, divide, comprime, convierte, edita, firma y protege tus PDF. Casi todo se procesa en este dispositivo; las herramientas marcadas con «Servidor» usan el servidor de TallerPDF.</p>
         <label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" type="search" placeholder="Buscar herramienta" aria-label="Buscar herramienta" autocomplete="off"></label>
       </div>
       <svg class="art" viewBox="0 0 330 260" aria-hidden="true">
@@ -371,7 +375,7 @@ textarea.inp{padding:10px 12px;resize:vertical;min-height:44px;line-height:1.4}
 <div class="modal" id="modal" hidden><div class="dlg" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-h"></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <input type="file" id="file" hidden>
-<footer class="foot"><div class="wrap"><span><b>TallerPDF</b> · Las herramientas sin «Servidor» no sacan tus archivos del dispositivo.</span><span><button class="link" type="button" id="srv-btn"><span id="srv-st">Comprobando servidor…</span></button> · Funciona con pdf-lib, PDF.js, Tesseract y LibreOffice.</span></div></footer>
+<footer class="foot"><div class="wrap"><span><b>TallerPDF</b> · Las herramientas sin «Servidor» no sacan tus archivos del dispositivo.</span><span><button class="link" type="button" id="srv-btn"><span id="srv-st">Comprobando servidor…</span></button><span id="srv-ww" hidden> · <a id="srv-web">Abrir la versión completa</a></span> · Funciona con pdf-lib, PDF.js, Tesseract y LibreOffice.</span></div></footer>
 
 <script>
 window.TP=(function(){
@@ -551,30 +555,53 @@ async function saveBlob(blob, name) {
   return true;
 }
 
-/* ---------- servidor propio (Office, PDF a Word con diseño, PDF/A, HTML…) ---------- */
-const TP_WEB = '';
-const SRV = { base: String(store.get('servidor', '') || '').replace(/\/+$/, ''), key: String(store.get('clave', '') || ''), ok: null, info: null, p: null };
+/* ---------- servidor (Office, PDF a Word con diseño, PDF/A, HTML…) ---------- */
+const TP_SRV = 'https://tallerpdf.onrender.com';          // servidor público de conversiones
+const TP_WEB = 'https://josecr666.github.io/tallerpdf/';  // dirección pública de la app
+const SRV = { base: String(store.get('servidor', '') || '').replace(/\/+$/, ''), key: String(store.get('clave', '') || ''), ok: null, info: null, p: null, wake: false };
+async function srvProbe(base, ms) {
+  try {
+    const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), ms);
+    const r = await fetch(base + '/api/salud', { signal: ctl.signal, cache: 'no-store' });
+    clearTimeout(tm);
+    if (r.ok && /json/.test(r.headers.get('content-type') || '')) { const info = await r.json(); if (info && info.ok) return info; }
+  } catch (e) { /* sin respuesta */ }
+  return null;
+}
+// Reintenta hasta que el servidor responda: mientras despierta puede tardar o contestar con un error.
+async function srvWake(base, total) {
+  const fin = Date.now() + total;
+  for (;;) {
+    const t0 = Date.now(), quedan = fin - t0;
+    if (quedan <= 0) return null;
+    const info = await srvProbe(base, Math.min(quedan, 60000));
+    if (info) return info;
+    if (Date.now() - t0 < 3000) await sleep(Math.min(3000, Math.max(0, fin - Date.now())));
+  }
+}
 function srvCheck(largo) {
   if (SRV.p && !largo) return SRV.p;
   SRV.p = (async () => {
-    let ok = false, info = null;
     // Dentro de la vista de Claude la página no puede conectarse a otros sitios: ni lo intenta.
     if (inFrame && !SRV.base) { SRV.ok = false; document.body.dataset.srv = 'no'; srvPaint(); return false; }
-    try {
-      const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), largo ? 100000 : 9000);
-      const r = await fetch(SRV.base + '/api/salud', { signal: ctl.signal, cache: 'no-store' });
-      clearTimeout(tm);
-      if (r.ok && /json/.test(r.headers.get('content-type') || '')) { info = await r.json(); ok = !!(info && info.ok); }
-    } catch (e) { ok = false; }
-    SRV.ok = ok; SRV.info = info; document.body.dataset.srv = ok ? 'ok' : 'no';
+    let info = largo && SRV.base ? await srvWake(SRV.base, 100000) : await srvProbe(SRV.base, largo ? 100000 : 9000);
+    // Copia publicada en otro sitio (GitHub Pages, un archivo guardado…): usa el servidor público
+    // y espera a que despierte, porque el plan gratuito lo duerme tras un rato sin uso.
+    if (!info && !SRV.base && TP_SRV && location.origin !== TP_SRV) {
+      SRV.base = TP_SRV; SRV.wake = true; srvPaint();
+      info = await srvWake(SRV.base, 100000);
+    }
+    SRV.wake = false; SRV.ok = !!info; SRV.info = info; document.body.dataset.srv = SRV.ok ? 'ok' : 'no';
     srvPaint();
-    return ok;
+    return SRV.ok;
   })();
   return SRV.p;
 }
 function srvPaint() {
   const b = $('#srv-st');
-  if (b) b.textContent = SRV.ok ? 'Servidor conectado' : SRV.ok === false ? 'Sin servidor: configurar' : 'Comprobando servidor…';
+  if (b) b.textContent = SRV.ok ? 'Servidor conectado' : SRV.wake ? 'Despertando el servidor…' : SRV.ok === false ? 'Sin servidor: configurar' : 'Comprobando servidor…';
+  const w = $('#srv-ww'), on = !!(TP_WEB && inFrame && SRV.ok === false);
+  if (w) { w.hidden = !on; if (on) $('#srv-web').href = TP_WEB; }
   srvNote();
 }
 function srvNote() {
@@ -582,9 +609,10 @@ function srvNote() {
   if (!T.srv && !T.net) { n.hidden = true; return; }
   n.hidden = false; n.classList.toggle('bad', !!(T.srv && SRV.ok === false));
   if (T.srv && SRV.ok === false) {
-    n.innerHTML = `<b>Esta herramienta necesita tu servidor de TallerPDF</b> y esta copia no está conectada a uno. ${TP_WEB ? `Ábrela en <a href="${esc(TP_WEB)}">tu versión con servidor</a>.` : 'Ábrela desde la dirección que te dio Render al desplegarla.'} <button class="link" type="button" data-cfg="1">Configurar servidor</button>`;
+    n.innerHTML = `<b>Esta herramienta necesita el servidor de TallerPDF</b> y esta copia no puede conectarse a él. ${TP_WEB && inFrame ? `Ábrela en <a href="${esc(TP_WEB)}">la versión completa</a>.` : 'Vuelve a intentarlo en unos minutos.'} <button class="link" type="button" data-cfg="1">Configurar servidor</button>`;
   } else if (T.srv) {
-    n.hidden = !!SRV.ok; n.textContent = 'Comprobando la conexión con tu servidor…';
+    n.hidden = !!SRV.ok;
+    n.textContent = SRV.wake ? 'Despertando el servidor gratuito: si estaba dormido tarda cerca de un minuto. Mientras tanto puedes ir eligiendo tus archivos.' : 'Comprobando la conexión con el servidor…';
   } else {
     n.textContent = 'Se procesa en este dispositivo. La primera vez descarga unos 5 MB de datos de reconocimiento de texto, así que necesita internet.';
   }
@@ -606,7 +634,7 @@ function xhr(method, url, body, onProg, type) {
 }
 function detalle(x) { try { const j = JSON.parse(x.responseText); return typeof j.detail === 'string' ? j.detail : 'El servidor rechazó la petición.'; } catch (e) { return 'El servidor rechazó la petición.'; } }
 function askKey(mal) {
-  return openModal(`<h2 id="dlg-h">Clave del servidor</h2><p>Tu servidor de TallerPDF pide una clave de acceso.${mal ? ' La clave anterior no es correcta.' : ''}</p>
+  return openModal(`<h2 id="dlg-h">Clave del servidor</h2><p>El servidor de TallerPDF pide una clave de acceso.${mal ? ' La clave anterior no es correcta.' : ''}</p>
     <input class="inp" id="ck" type="password" autocomplete="off" aria-label="Clave" autofocus>
     <div class="bt"><button type="button" class="btn" id="ckx">Cancelar</button><button type="button" class="btn pri" id="cko">Guardar</button></div>`,
   (d, done) => {
@@ -636,8 +664,10 @@ document.addEventListener('click', e => { if (e.target.closest('#srv-btn, [data-
 
 async function runServer(herr, files, opts, P) {
   if (SRV.ok !== true) {
-    P('Conectando con tu servidor (si estaba dormido tarda cerca de un minuto)…', 0.01);
-    if (!(await srvCheck(true))) throw new UserError('No se pudo conectar con tu servidor de TallerPDF. Comprueba que esté desplegado y vuelve a intentarlo.');
+    P('Conectando con el servidor (si estaba dormido tarda cerca de un minuto)…', 0.01);
+    let ok = SRV.p ? await SRV.p : false;   // si ya se está despertando, espera esa misma comprobación
+    if (!ok) ok = await srvCheck(true);
+    if (!ok) throw new UserError('No se pudo conectar con el servidor de TallerPDF. Vuelve a intentarlo en unos minutos.');
   }
   const fd = new FormData();
   fd.append('herramienta', herr); fd.append('opciones', JSON.stringify(opts || {}));
@@ -648,8 +678,8 @@ async function runServer(herr, files, opts, P) {
     if (x && x.status === 401) { const k = await askKey(mal); mal = true; if (k == null) throw new Cancel(); continue; }
     if (x && x.status === 200 && isJson(x)) break;
     if (x && x.status >= 400 && x.status < 500) throw new UserError(detalle(x));
-    if (i >= 25) throw new UserError('Tu servidor no responde. Inténtalo de nuevo en unos minutos.');
-    P('Despertando tu servidor gratuito (puede tardar un minuto)…', 0.02);
+    if (i >= 25) throw new UserError('El servidor no responde. Inténtalo de nuevo en unos minutos.');
+    P('Despertando el servidor gratuito (puede tardar un minuto)…', 0.02);
     await sleep(5000);
   }
   const id = JSON.parse(x.responseText).id;
@@ -657,16 +687,16 @@ async function runServer(herr, files, opts, P) {
   for (let fallos = 0; ;) {
     await sleep(1200);
     const r = await xhr('GET', `${SRV.base}/api/trabajos/${id}`).catch(() => null);
-    if (!r || r.status >= 500 || (r.status === 200 && !isJson(r))) { if (++fallos > 60) throw new UserError('Se perdió la conexión con tu servidor.'); continue; }
-    if (r.status === 404) throw new UserError('Tu servidor se reinició y perdió el trabajo. Vuelve a intentarlo.');
+    if (!r || r.status >= 500 || (r.status === 200 && !isJson(r))) { if (++fallos > 60) throw new UserError('Se perdió la conexión con el servidor.'); continue; }
+    if (r.status === 404) throw new UserError('El servidor se reinició y perdió el trabajo. Vuelve a intentarlo.');
     if (r.status !== 200) throw new UserError(detalle(r));
     st = JSON.parse(r.responseText); fallos = 0;
     if (st.estado === 'listo') break;
-    if (st.estado === 'error') throw new UserError(st.mensaje || 'Tu servidor no pudo procesar el archivo.');
+    if (st.estado === 'error') throw new UserError(st.mensaje || 'El servidor no pudo procesar el archivo.');
     P(st.estado === 'en_cola' ? 'Esperando turno en el servidor…' : st.mensaje, 0.25 + 0.65 * (st.progreso || 0));
   }
   const d = await xhr('GET', `${SRV.base}/api/trabajos/${id}/archivo`, null, p => P('Descargando el resultado…', 0.9 + 0.1 * p), 'blob').catch(() => null);
-  if (!d || d.status !== 200) throw new UserError('No se pudo descargar el resultado desde tu servidor.');
+  if (!d || d.status !== 200) throw new UserError('No se pudo descargar el resultado desde el servidor.');
   xhr('DELETE', `${SRV.base}/api/trabajos/${id}`).catch(() => {});
   return { blob: d.response, name: st.nombre || 'resultado', info: st.info || '' };
 }
@@ -939,7 +969,7 @@ function openTool(t, files) {
   $('#t-name').textContent = t.name; $('#t-desc').textContent = t.long || t.desc;
   $('#pick').innerHTML = ui('plus') + esc(t.pick);
   $('#drop-t').textContent = t.multi ? 'o suéltalos aquí' : 'o suéltalo aquí';
-  $('#priv-t').textContent = t.srv ? 'Este archivo se sube a tu servidor de TallerPDF para convertirlo y se borra al terminar.' : 'Los archivos se procesan en este dispositivo y no se envían a ningún servidor.';
+  $('#priv-t').textContent = t.srv ? 'Este archivo se sube al servidor de TallerPDF para convertirlo y se borra al terminar.' : 'Los archivos se procesan en este dispositivo y no se envían a ningún servidor.';
   $('#sample').hidden = !!t.noSample;
   $('#pick').disabled = false;
   prepInput(); srvNote();
@@ -1128,7 +1158,7 @@ const KINDS = {
   },
   url() {
     const box = $('#items'); box.className = '';
-    box.innerHTML = `<div class="urlbox"><label class="t" for="u-url">Dirección de la página web</label><input class="inp" id="u-url" type="url" inputmode="url" autocomplete="url" placeholder="https://www.ejemplo.com" value="${esc(S.o.url || '')}"><p class="sub">Tu servidor abre la página con Chromium y la guarda como PDF. Solo funciona con páginas públicas, no con sitios que piden usuario y contraseña.</p></div>`;
+    box.innerHTML = `<div class="urlbox"><label class="t" for="u-url">Dirección de la página web</label><input class="inp" id="u-url" type="url" inputmode="url" autocomplete="url" placeholder="https://www.ejemplo.com" value="${esc(S.o.url || '')}"><p class="sub">El servidor abre la página con Chromium y la guarda como PDF. Solo funciona con páginas públicas, no con sitios que piden usuario y contraseña.</p></div>`;
     $('#u-url').addEventListener('input', e => { S.o.url = e.target.value.trim(); refresh(); });
     setActs([]);
   }
@@ -1417,19 +1447,19 @@ DEF['pdf-a-jpg'] = {
 DEF['pdf-a-word'] = {
   ...PDF1, kind: 'single', verb: 'Convertir a Word',
   opts: [
-    { k: 'modo', t: 'cards', label: 'Tipo de conversión', items: [['diseno', 'Conservar el diseño', 'Imágenes, tablas y formato. Se hace en tu servidor.'], ['texto', 'Solo texto', 'Texto y párrafos. Se hace en este dispositivo.']], def: 'diseno', show: () => SRV.ok === true },
-    { t: 'note', id: 'n1', html: () => SRV.ok === true && S && S.o.modo !== 'texto' ? 'El PDF se sube a tu servidor, se convierte con pdf2docx y se borra al terminar. Un PDF escaneado necesita antes «OCR PDF».' : 'Se extrae el texto con sus párrafos a un .docx que puedes editar en Word, Google Docs o LibreOffice. Las imágenes, las tablas y el diseño exacto no se conservan.' },
+    { k: 'modo', t: 'cards', label: 'Tipo de conversión', items: [['diseno', 'Conservar el diseño', 'Imágenes, tablas y formato. Se hace en el servidor.'], ['texto', 'Solo texto', 'Texto y párrafos. Se hace en este dispositivo.']], def: 'diseno', show: () => SRV.ok === true },
+    { t: 'note', id: 'n1', html: () => SRV.ok === true && S && S.o.modo !== 'texto' ? 'El PDF se sube al servidor, se convierte con pdf2docx y se borra al terminar. Un PDF escaneado necesita antes «OCR PDF».' : 'Se extrae el texto con sus párrafos a un .docx que puedes editar en Word, Google Docs o LibreOffice. Las imágenes, las tablas y el diseño exacto no se conservan.' },
     { k: 'breaks', t: 'chk', label: 'Empezar cada página del PDF en una página nueva', def: true, show: o => SRV.ok !== true || o.modo === 'texto' }
   ],
   run: P => SRV.ok === true && S.o.modo !== 'texto' ? runPdfWordSrv(P) : runPdfToWord(P)
 };
-const SRV_NOTE = { t: 'note', id: 'srv', html: () => SRV.ok === false ? '<b>Necesita tu servidor de TallerPDF</b>, y esta copia no está conectada a uno. <button class="link" type="button" data-cfg="1">Configurar servidor</button>' : 'Se procesa en tu servidor: el archivo se sube, se convierte y se borra al descargar el resultado. Si el servidor estaba dormido, la primera vez tarda cerca de un minuto.' };
+const SRV_NOTE = { t: 'note', id: 'srv', html: () => SRV.ok === false ? '<b>Necesita el servidor de TallerPDF</b>, y esta copia no puede conectarse a él. <button class="link" type="button" data-cfg="1">Configurar servidor</button>' : 'Se procesa en el servidor: el archivo se sube, se convierte y se borra al descargar el resultado. Si el servidor estaba dormido, la primera vez tarda cerca de un minuto.' };
 const OFFICE = {
   word: ['.doc', '.docx', '.docm', '.dot', '.dotx', '.odt', '.ott', '.rtf', '.txt', '.wpd'],
   excel: ['.xls', '.xlsx', '.xlsm', '.xlsb', '.ods', '.csv'],
   ppt: ['.ppt', '.pptx', '.pptm', '.pps', '.ppsx', '.odp']
 };
-const offCheck = () => SRV.ok === false ? 'Esta herramienta necesita tu servidor.' : '';
+const offCheck = () => SRV.ok === false ? 'Esta herramienta necesita el servidor.' : '';
 DEF['word-a-pdf'] = {
   kind: 'any', multi: true, sortable: true, exts: OFFICE.word, srv: true, pick: 'Seleccionar documentos', verb: 'Convertir a PDF',
   badType: 'Solo se admiten documentos de Word (DOC, DOCX), ODT, RTF o TXT.',
@@ -1462,7 +1492,7 @@ DEF['html-a-pdf'] = {
   ],
   info: () => '',
   check() {
-    if (SRV.ok === false) return 'Esta herramienta necesita tu servidor.';
+    if (SRV.ok === false) return 'Esta herramienta necesita el servidor.';
     const u = (S.o.url || '').trim();
     return /^(https?:\/\/)?[^\s/.]+\.[^\s]{2,}$/i.test(u) ? '' : 'Escribe la dirección de la página web.';
   },
@@ -2214,7 +2244,7 @@ async function runOcr(P) {
     });
   } catch (e) {
     console.warn(e);
-    throw new UserError('No se pudieron descargar los datos del OCR. Necesita internet y no funciona dentro de la vista previa de Claude: usa tu versión con servidor.');
+    throw new UserError('No se pudieron descargar los datos del OCR. Necesita internet y no funciona dentro de la vista previa de Claude: usa la versión completa en josecr666.github.io/tallerpdf.');
   }
   const doc = await libLoad(s); clean(doc);
   const pages = doc.getPages(), font = await doc.embedFont(StandardFonts.Helvetica), textos = [];

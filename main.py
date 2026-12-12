@@ -457,8 +457,9 @@ def matar_grupo(pgid: int):
 class Vigilante:
     """Detiene un programa externo, con todos sus hijos, si se pasa de tiempo o de memoria."""
 
-    def __init__(self, proc: subprocess.Popen, segundos: float, memoria_mb: int):
+    def __init__(self, proc: subprocess.Popen, segundos: float, memoria_mb: int, pagina: bool = False):
         self.proc = proc
+        self.es_pagina = pagina
         self.fin = time.time() + segundos
         self.tope = memoria_mb * 1024 * 1024
         self.motivo: str | None = None
@@ -489,6 +490,10 @@ class Vigilante:
             log.info('Proceso %s: %.1f s, pico de memoria %d MB', self.proc.pid, time.time() - self.inicio, self.pico // (1024 * 1024))
 
     def error(self) -> ErrorUsuario | None:
+        if self.es_pagina and self.motivo == 'tiempo':
+            return ErrorUsuario('La página tardó demasiado en cargar y se detuvo. Prueba con otra dirección.')
+        if self.es_pagina and self.motivo == 'memoria':
+            return ErrorUsuario('Esta página web es demasiado pesada para el servidor gratuito. Prueba con una página más sencilla.')
         if self.motivo == 'tiempo':
             return ErrorUsuario('La conversión tardó demasiado y se detuvo. Prueba con un archivo más pequeño o con menos páginas.')
         if self.motivo == 'memoria':
@@ -794,6 +799,9 @@ def comprobar_url(url: str) -> str:
     return url
 
 
+MARCA_BLOQUEO = b'TALLERPDF-DIRECCION-BLOQUEADA'
+
+
 class ProxySeguro:
     """Proxy local por el que pasa todo el tráfico de Chromium.
 
@@ -843,7 +851,8 @@ class ProxySeguro:
         self.bloqueados += 1
         log.info('Proxy de Chromium bloqueó %s', que[:200])
         try:
-            c.sendall(b'HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+            c.sendall(b'HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n'
+                      b'Connection: close\r\n\r\n%s' % (len(MARCA_BLOQUEO), MARCA_BLOQUEO))
         except OSError:
             pass
 
@@ -988,7 +997,7 @@ def html_a_pdf(t: Trabajo):
         '--single-process', '--no-zygote', '--disable-site-isolation-trials',
         f'--user-data-dir={perfil}', f'--remote-debugging-port={puerto}', 'about:blank',
     ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=entorno_hijo())
-    vigia = Vigilante(proc, 150, MEMORIA_CHROME_MB)
+    vigia = Vigilante(proc, 150, MEMORIA_CHROME_MB, pagina=True)
     cdp = None
     titulo = ''
     try:
@@ -1014,6 +1023,10 @@ def html_a_pdf(t: Trabajo):
         cdp.esperar('Page.loadEventFired', 60)
         t.avanzar('Esperando a que termine de cargar…', 0.6)
         cdp.llamar('Runtime.evaluate', {'expression': 'new Promise(r=>{let y=0;const s=()=>{window.scrollBy(0,800);y+=800;if(y<document.body.scrollHeight&&y<20000)setTimeout(s,120);else{window.scrollTo(0,0);setTimeout(r,600)}};s()})', 'awaitPromise': True}, 40)
+        marca = MARCA_BLOQUEO.decode()
+        if cdp.llamar('Runtime.evaluate', {'expression': f"!!(document.body && document.body.innerText.includes('{marca}'))",
+                                           'returnByValue': True}).get('result', {}).get('value'):
+            raise ErrorUsuario('Esa página lleva a una dirección no permitida (de una red interna), así que no se convirtió.')
         titulo = cdp.llamar('Runtime.evaluate', {'expression': 'document.title', 'returnByValue': True}).get('result', {}).get('value') or ''
         t.avanzar('Generando el PDF…', 0.8)
         res = cdp.llamar('Page.printToPDF', {

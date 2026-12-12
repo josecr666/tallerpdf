@@ -1,0 +1,9 @@
+fastapi==0.168.0
+uvicorn[standard]==0.54.0
+python-multipart==0.0.32
+pdf2docx==0.5.13
+pdfplumber==0.11.10
+openpyxl==3.1.5
+pikepdf==10.18.4
+ocrmypdf==17.15.1
+websocket-client==1.9.2

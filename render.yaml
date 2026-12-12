@@ -1,0 +1,14 @@
+# Despliegue en Render (plan gratuito): una sola dirección para la app y el servidor.
+services:
+  - type: web
+    name: tallerpdf
+    runtime: docker
+    plan: free
+    region: virginia
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/salud
+    envVars:
+      - key: TALLERPDF_MAX_MB
+        value: "50"
+      - key: TALLERPDF_VIDA_MIN
+        value: "30"

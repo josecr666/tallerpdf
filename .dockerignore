@@ -1,0 +1,5 @@
+.git
+README.md
+prueba_api.py
+__pycache__
+*.pyc

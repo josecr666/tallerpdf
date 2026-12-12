@@ -76,6 +76,7 @@ ACTIVOS_POR_PERSONA = int(_num('TALLERPDF_ACTIVOS_POR_PERSONA', 2))
 COLA_MAX = int(_num('TALLERPDF_COLA_MAX', 6))                    # trabajos pendientes en total
 PETICIONES_MIN = int(_num('TALLERPDF_PETICIONES_MIN', 240))      # peticiones a la API por persona y minuto
 MEMORIA_MB = int(_num('TALLERPDF_MEMORIA_MB', 360))              # memoria máxima de cada programa externo
+MEMORIA_CHROME_MB = int(_num('TALLERPDF_MEMORIA_CHROME_MB', 400))  # la de Chromium, que necesita algo más
 DISCO_MIN_MB = int(_num('TALLERPDF_DISCO_MIN_MB', 700))          # espacio libre mínimo para aceptar trabajos
 ARCHIVO_MAX_MB = int(_num('TALLERPDF_ARCHIVO_MAX_MB', 400))      # archivo más grande que puede escribir un programa
 PAGINAS_MAX = {'pdf-a-word': 80, 'pdf-a-excel': 150, 'pdf-a-pdfa': 300}
@@ -461,6 +462,8 @@ class Vigilante:
         self.fin = time.time() + segundos
         self.tope = memoria_mb * 1024 * 1024
         self.motivo: str | None = None
+        self.pico = 0
+        self.inicio = time.time()
         self._alto = threading.Event()
         threading.Thread(target=self._mirar, daemon=True).start()
 
@@ -468,9 +471,11 @@ class Vigilante:
         while not self._alto.wait(0.5):
             if self.proc.poll() is not None:
                 return
+            memoria = memoria_grupo(self.proc.pid)
+            self.pico = max(self.pico, memoria)
             if time.time() > self.fin:
                 self.motivo = 'tiempo'
-            elif self.tope and memoria_grupo(self.proc.pid) > self.tope:
+            elif self.tope and memoria > self.tope:
                 self.motivo = 'memoria'
             if self.motivo:
                 log.warning('Proceso %s detenido por %s', self.proc.pid, self.motivo)
@@ -480,6 +485,8 @@ class Vigilante:
     def parar(self):
         self._alto.set()
         matar_grupo(self.proc.pid)   # recoge los hijos que hayan quedado sueltos
+        if self.pico:
+            log.info('Proceso %s: %.1f s, pico de memoria %d MB', self.proc.pid, time.time() - self.inicio, self.pico // (1024 * 1024))
 
     def error(self) -> ErrorUsuario | None:
         if self.motivo == 'tiempo':
@@ -977,10 +984,11 @@ def html_a_pdf(t: Trabajo):
         '--force-webrtc-ip-handling-policy', '--webrtc-ip-handling-policy=disable_non_proxied_udp',
         # Menos superficie de ataque: JavaScript sin compilador JIT, sin WebGL ni 3D.
         '--js-flags=--jitless', '--disable-webgl', '--disable-3d-apis',
-        '--disable-site-isolation-trials', '--renderer-process-limit=2',
+        # Un solo proceso: en el plan gratuito (512 MB) Chromium completo no cabe junto al servidor.
+        '--single-process', '--no-zygote', '--disable-site-isolation-trials',
         f'--user-data-dir={perfil}', f'--remote-debugging-port={puerto}', 'about:blank',
     ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=entorno_hijo())
-    vigia = Vigilante(proc, 150, MEMORIA_MB)
+    vigia = Vigilante(proc, 150, MEMORIA_CHROME_MB)
     cdp = None
     titulo = ''
     try:
